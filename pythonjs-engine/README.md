@@ -24,6 +24,9 @@ Use the installed command to run, check, or explore JavaScript:
 ```bash
 .venv/bin/pythonjs run examples/hello.js
 
+# Play the deterministic lunar outpost survival simulation
+.venv/bin/pythonjs run examples/last_light.js
+
 # Lex, parse, and statically check a file
 .venv/bin/pythonjs check examples/hello.js
 
@@ -39,6 +42,8 @@ If the `regex` dependency is already installed in your active Python environment
 ```bash
 python3 pythonjs run examples/hello.js
 ```
+
+`examples/last_light.js` is a larger strategy-game example. Edit its `COMMANDS` array to experiment with different 12-day survival plans.
 
 ## Running Tests & Benchmarks
 

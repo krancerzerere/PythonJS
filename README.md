@@ -152,6 +152,7 @@ Ready-to-run programs are in `pythonjs-engine/examples/`:
 - `closures_and_classes.js` — closures and class syntax
 - `generators_iterators.js` — generators and iteration
 - `async_promises.js` — promises and asynchronous functions
+- `last_light.js` — a turn-based lunar outpost survival simulation; edit its `COMMANDS` array to change the strategy
 - `modules/` — a small example using multiple JavaScript modules
 
 Run an example from inside `pythonjs-engine` like this:
