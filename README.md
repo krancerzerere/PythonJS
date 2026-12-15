@@ -173,7 +173,8 @@ PythonJS implements many commonly used JavaScript language features, including:
 - JavaScript values and conversions, including `undefined`, `null`, `BigInt`, and `Symbol`
 - Prototype-based objects, property descriptors, `Proxy`, and `Reflect`
 - Built-ins such as `Array`, `String`, `Math`, `JSON`, `Date`, `Map`, `Set`, and `RegExp`
-- `ArrayBuffer` and common typed arrays
+- `ArrayBuffer`, `SharedArrayBuffer`, `DataView`, `Atomics`, and common typed arrays
+- Basic `Intl` support for `NumberFormat`, `Collator`, and `DateTimeFormat`
 
 This list is an overview, not a guarantee that every edge case of each feature matches a browser or Node.js. See the [compatibility guide](pythonjs-engine/docs/compatibility.md) for detailed coverage and known differences.
 
@@ -183,7 +184,7 @@ PythonJS targets a substantial subset of modern ECMAScript, with behavior checke
 
 Some current limitations include:
 
-- `Intl`, `SharedArrayBuffer`, `DataView`, and `Atomics` are not implemented.
+- Basic `Intl`, `SharedArrayBuffer`, `DataView`, and `Atomics` support is implemented; full locale data, worker synchronization, and BigInt atomic typed arrays remain limited.
 - The regular-expression backend has a per-operation time limit; some JavaScript-specific regular-expression behavior differs.
 - The JavaScript call stack is capped to prevent the Python host stack from overflowing.
 - Execution has step and time budgets, but there is no memory quota or operating-system sandbox. Do not use PythonJS as the only isolation boundary for hostile code.

@@ -5,6 +5,7 @@ from .collections import install_collection_builtins
 from .date_builtin import install_date_builtins
 from .error_builtin import install_error_builtins
 from .globals import format_js_value, install_global_builtins
+from .intl_builtin import install_intl_builtins
 from .json_builtin import install_json_builtins
 from .math_builtin import install_math_builtins
 from .number_builtin import install_number_and_boolean_builtins
@@ -34,4 +35,5 @@ def install_all_builtins(interp: object) -> None:
     install_collection_builtins(interp)
     install_promise_builtins(interp)
     install_typedarray_builtins(interp)
+    install_intl_builtins(interp)
     interp.error_prototypes = install_error_builtins(interp)  # type: ignore[attr-defined]

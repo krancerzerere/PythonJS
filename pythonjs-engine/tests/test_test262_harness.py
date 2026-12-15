@@ -94,7 +94,7 @@ def parse_frontmatter(source: str) -> Test262Meta:
     )
 
 
-UNSUPPORTED_FEATURES = {"Intl"}
+UNSUPPORTED_FEATURES = set()
 
 
 def run_test262_case(source: str) -> str:
@@ -313,12 +313,12 @@ CURATED_TEST262_CASES: Dict[str, str] = {
     const add = new Function("a", "b", "return a + b;");
     assert.sameValue(add(3, 4), 7);
     """,
-    "intl/unsupported_marker": """
+    "intl/numberformat_supported": """
     /*---
-    description: Intl is explicitly tracked as unsupported
+    description: Intl.NumberFormat basic support
     features: [Intl]
     ---*/
-    new Intl.NumberFormat();
+    assert.sameValue(new Intl.NumberFormat("en-US").format(1234.5), "1,234.5");
     """,
 }
 
@@ -332,8 +332,8 @@ class TestTest262ConformanceSuite(unittest.TestCase):
         passed = [k for k, v in results.items() if v == "PASS"]
         unsupported = [k for k, v in results.items() if v == "UNSUPPORTED"]
         # Ensure unsupported cases are explicitly tracked and never counted as PASS
-        self.assertEqual(len(passed), 14)
-        self.assertEqual(unsupported, ["intl/unsupported_marker"])
+        self.assertEqual(len(passed), 15)
+        self.assertEqual(unsupported, [])
 
 
 if __name__ == "__main__":

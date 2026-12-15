@@ -109,6 +109,52 @@ class TestPhase4Additions(unittest.TestCase):
             ["12345678", "0,13,255", "3,5", "true false 2"],
         )
 
+    def test_sharedarraybuffer_dataview_atomics_and_intl(self) -> None:
+        out = self._run_js(
+            """
+            const sab = new SharedArrayBuffer(16);
+            const i32 = new Int32Array(sab);
+            i32[0] = 10;
+            console.log(Atomics.add(i32, 0, 5), i32[0]);
+            console.log(Atomics.compareExchange(i32, 0, 15, 21), i32[0]);
+            console.log(Atomics.load(i32, 0), Atomics.isLockFree(4));
+
+            const dv = new DataView(sab);
+            dv.setInt16(4, 0x1234, true);
+            dv.setFloat64(8, 12.5, true);
+            console.log(dv.getInt16(4, true), dv.getFloat64(8, true));
+            console.log(ArrayBuffer.isView(dv), typeof SharedArrayBuffer);
+
+            const usd = new Intl.NumberFormat("en-US", {
+                style: "currency",
+                currency: "USD",
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
+            const collator = new Intl.Collator("en-US");
+            const dtf = new Intl.DateTimeFormat("en-US", {
+                year: "numeric", month: "2-digit", day: "2-digit",
+                hour: "2-digit", minute: "2-digit", second: "2-digit"
+            });
+            console.log(usd.format(1234.5));
+            console.log(collator.compare("b", "a"));
+            console.log(dtf.format(new Date("2020-01-02T03:04:05Z")));
+            """
+        )
+        self.assertEqual(
+            out.strip().splitlines(),
+            [
+                "10 15",
+                "15 21",
+                "21 true",
+                "4660 12.5",
+                "true function",
+                "$1,234.50",
+                "1",
+                "2020/01/02 03:04:05",
+            ],
+        )
+
     @unittest.skipUnless(NODE_BIN is not None, "Node.js not installed")
     def test_differential_node_new_features(self) -> None:
         js = """

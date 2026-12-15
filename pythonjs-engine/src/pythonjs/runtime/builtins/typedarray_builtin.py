@@ -10,7 +10,7 @@ from ..conversions import is_callable, is_undefined, to_boolean, to_int32, to_nu
 from ..errors import make_js_error
 from ..functions import JSNativeFunction
 from ..objects import JSArray, JSObject, PropertyDescriptor
-from ..values import SYM_ITERATOR, SYM_TO_STRING_TAG, UNDEFINED
+from ..values import JSBigInt, SYM_ITERATOR, SYM_TO_STRING_TAG, UNDEFINED
 
 
 class JSArrayBuffer(JSObject):
@@ -23,6 +23,42 @@ class JSArrayBuffer(JSObject):
     @property
     def byte_length(self) -> int:
         return len(self._data)
+
+
+class JSSharedArrayBuffer(JSObject):
+    """ECMAScript SharedArrayBuffer backed by a mutable Python bytearray."""
+
+    def __init__(self, byte_length: int, prototype: Optional[JSObject] = None) -> None:
+        super().__init__(prototype=prototype)
+        self._data = bytearray(byte_length)
+
+    @property
+    def byte_length(self) -> int:
+        return len(self._data)
+
+
+class JSDataView(JSObject):
+    """ECMAScript DataView for ArrayBuffer and SharedArrayBuffer storage."""
+
+    _FORMATS = {
+        "Int8": "<b",
+        "Uint8": "<B",
+        "Int16": "<h",
+        "Uint16": "<H",
+        "Int32": "<i",
+        "Uint32": "<I",
+        "BigInt64": "<q",
+        "BigUint64": "<Q",
+        "Float32": "<f",
+        "Float64": "<d",
+    }
+    _BYTE_LENGTHS = {"Int8": 1, "Uint8": 1, "Int16": 2, "Uint16": 2, "Int32": 4, "Uint32": 4, "BigInt64": 8, "BigUint64": 8, "Float32": 4, "Float64": 8}
+
+    def __init__(self, buffer: Any, byte_offset: int, byte_length: Optional[int], prototype: Optional[JSObject] = None) -> None:
+        super().__init__(prototype=prototype)
+        self._buffer = buffer
+        self._byte_offset = byte_offset
+        self._byte_length = buffer.byte_length - byte_offset if byte_length is None else byte_length
 
 
 def _parse_canonical_index(key: Any) -> Optional[int]:
@@ -193,9 +229,141 @@ def install_typedarray_builtins(interp: Any) -> None:
 
     ab_ctor_fn = JSNativeFunction("ArrayBuffer", ab_ctor, 1, fn_proto, is_constructor=True)
     ab_ctor_fn.define_own_property_value("prototype", ab_proto, writable=False, enumerable=False, configurable=False)
-    ab_ctor_fn.define_own_property_value("isView", JSNativeFunction("isView", lambda t, a, i: bool(a and isinstance(a[0], JSTypedArray)), 1, fn_proto), enumerable=False)
+    ab_ctor_fn.define_own_property_value("isView", JSNativeFunction("isView", lambda t, a, i: bool(a and isinstance(a[0], (JSTypedArray, JSDataView))), 1, fn_proto), enumerable=False)
     ab_proto.define_own_property_value("constructor", ab_ctor_fn, enumerable=False)
     g.define_own_property_value("ArrayBuffer", ab_ctor_fn, enumerable=False)
+
+    # SharedArrayBuffer
+    sab_proto = JSObject(prototype=obj_proto)
+    sab_proto.define_own_property_value(SYM_TO_STRING_TAG, "SharedArrayBuffer", writable=False, enumerable=False, configurable=True)
+
+    def sab_ctor(t: Any, a: List[Any], i: Any) -> JSSharedArrayBuffer:
+        bl = to_number(a[0], i) if a else 0.0
+        if math.isnan(bl):
+            byte_len = 0
+        elif bl < 0 or math.isinf(bl):
+            raise make_js_error("RangeError", "Invalid shared array buffer length", i)
+        else:
+            byte_len = int(math.trunc(bl))
+        return JSSharedArrayBuffer(byte_len, prototype=sab_proto)
+
+    def sab_slice(t: Any, a: List[Any], i: Any) -> JSSharedArrayBuffer:
+        if not isinstance(t, JSSharedArrayBuffer):
+            raise make_js_error("TypeError", "SharedArrayBuffer.prototype.slice called on non-SharedArrayBuffer", i)
+        length = t.byte_length
+        begin = int(math.trunc(to_number(a[0], i))) if a and not is_undefined(a[0]) else 0
+        end = int(math.trunc(to_number(a[1], i))) if len(a) > 1 and not is_undefined(a[1]) else length
+        first = max(length + begin, 0) if begin < 0 else min(begin, length)
+        final = max(length + end, 0) if end < 0 else min(end, length)
+        new_len = max(final - first, 0)
+        res = JSSharedArrayBuffer(new_len, prototype=sab_proto)
+        res._data[:] = t._data[first : first + new_len]
+        return res
+
+    sab_proto.define_own_property(
+        "byteLength",
+        PropertyDescriptor(getter=JSNativeFunction("get byteLength", lambda t, a, i: float(t.byte_length) if isinstance(t, JSSharedArrayBuffer) else 0.0, 0, fn_proto), enumerable=False, configurable=True, is_accessor=True),
+    )
+    sab_proto.define_own_property_value("slice", JSNativeFunction("slice", sab_slice, 2, fn_proto), enumerable=False)
+
+    sab_ctor_fn = JSNativeFunction("SharedArrayBuffer", sab_ctor, 1, fn_proto, is_constructor=True)
+    sab_ctor_fn.define_own_property_value("prototype", sab_proto, writable=False, enumerable=False, configurable=False)
+    sab_proto.define_own_property_value("constructor", sab_ctor_fn, enumerable=False)
+    g.define_own_property_value("SharedArrayBuffer", sab_ctor_fn, enumerable=False)
+
+    # DataView
+    dv_proto = JSObject(prototype=obj_proto)
+    dv_proto.define_own_property_value(SYM_TO_STRING_TAG, "DataView", writable=False, enumerable=False, configurable=True)
+
+    def dv_require(t: Any, i: Any) -> JSDataView:
+        if not isinstance(t, JSDataView):
+            raise make_js_error("TypeError", "Incompatible DataView receiver", i)
+        return t
+
+    def dv_offset(view: JSDataView, offset: Any, byte_length: int, i: Any) -> int:
+        pos = int(math.trunc(to_number(offset, i))) if not is_undefined(offset) else 0
+        if pos < 0 or pos + byte_length > view._byte_length:
+            raise make_js_error("RangeError", "Offset is outside the bounds of the DataView", i)
+        return pos
+
+    def dv_get(t: Any, a: List[Any], i: Any) -> Any:
+        view = dv_require(t, i)
+        name = getattr(i, "_dv_get_name", "")
+        del name
+        return UNDEFINED
+
+    def make_dv_get(name: str) -> Any:
+        def get_fn(t: Any, a: List[Any], i: Any) -> Any:
+            view = dv_require(t, i)
+            pos = dv_offset(view, a[0] if a else UNDEFINED, JSDataView._BYTE_LENGTHS[name], i)
+            fmt = JSDataView._FORMATS[name]
+            le = bool(a[1]) if len(a) > 1 and name not in ("Int8", "Uint8") else False
+            if name not in ("Int8", "Uint8"):
+                fmt = fmt[1:] if le else ">" + fmt[1:]
+            try:
+                val = struct.unpack_from(fmt, view._buffer._data, view._byte_offset + pos)[0]
+            except struct.error:
+                raise make_js_error("RangeError", "Offset is outside the bounds of the DataView", i)
+            if name.startswith("Big"):
+                return JSBigInt(val)
+            return float(val)
+        return get_fn
+
+    def make_dv_set(name: str) -> Any:
+        def set_fn(t: Any, a: List[Any], i: Any) -> Any:
+            view = dv_require(t, i)
+            pos = dv_offset(view, a[0] if a else UNDEFINED, JSDataView._BYTE_LENGTHS[name], i)
+            val = a[1] if len(a) > 1 else 0
+            if name.startswith("Big"):
+                val = val.value if isinstance(val, JSBigInt) else int(to_number(val, i))
+            elif name.startswith(("Int", "Uint")):
+                val = int(math.trunc(to_number(val, i)))
+            else:
+                val = float(to_number(val, i))
+            fmt = JSDataView._FORMATS[name]
+            le = bool(a[2]) if len(a) > 2 and name not in ("Int8", "Uint8") else False
+            if name not in ("Int8", "Uint8"):
+                fmt = fmt[1:] if le else ">" + fmt[1:]
+            try:
+                struct.pack_into(fmt, view._buffer._data, view._byte_offset + pos, val)
+            except (struct.error, OverflowError):
+                raise make_js_error("RangeError", "Offset is outside the bounds of the DataView", i)
+            return UNDEFINED
+        return set_fn
+
+    def dv_ctor(t: Any, a: List[Any], i: Any) -> JSDataView:
+        buffer = a[0] if a else UNDEFINED
+        if not isinstance(buffer, (JSArrayBuffer, JSSharedArrayBuffer)):
+            raise make_js_error("TypeError", "DataView constructor requires an ArrayBuffer or SharedArrayBuffer", i)
+        offset = int(math.trunc(to_number(a[1], i))) if len(a) > 1 and not is_undefined(a[1]) else 0
+        if offset < 0 or offset > buffer.byte_length:
+            raise make_js_error("RangeError", "Invalid DataView byteOffset", i)
+        byte_length = None
+        if len(a) > 2 and not is_undefined(a[2]):
+            byte_length = int(math.trunc(to_number(a[2], i)))
+            if byte_length < 0 or offset + byte_length > buffer.byte_length:
+                raise make_js_error("RangeError", "Invalid DataView byteLength", i)
+        return JSDataView(buffer, offset, byte_length, prototype=dv_proto)
+
+    dv_ctor_fn = JSNativeFunction("DataView", dv_ctor, 3, fn_proto, is_constructor=True)
+    dv_ctor_fn.define_own_property_value("prototype", dv_proto, writable=False, enumerable=False, configurable=False)
+    dv_proto.define_own_property_value("constructor", dv_ctor_fn, enumerable=False)
+    dv_proto.define_own_property(
+        "buffer",
+        PropertyDescriptor(getter=JSNativeFunction("get buffer", lambda t, a, i: dv_require(t, i)._buffer, 0, fn_proto), enumerable=False, configurable=True, is_accessor=True),
+    )
+    dv_proto.define_own_property(
+        "byteOffset",
+        PropertyDescriptor(getter=JSNativeFunction("get byteOffset", lambda t, a, i: float(dv_require(t, i)._byte_offset), 0, fn_proto), enumerable=False, configurable=True, is_accessor=True),
+    )
+    dv_proto.define_own_property(
+        "byteLength",
+        PropertyDescriptor(getter=JSNativeFunction("get byteLength", lambda t, a, i: float(dv_require(t, i)._byte_length), 0, fn_proto), enumerable=False, configurable=True, is_accessor=True),
+    )
+    for name in JSDataView._FORMATS:
+        dv_proto.define_own_property_value(f"get{name}", JSNativeFunction(f"get{name}", make_dv_get(name), 2, fn_proto), enumerable=False)
+        dv_proto.define_own_property_value(f"set{name}", JSNativeFunction(f"set{name}", make_dv_set(name), 3, fn_proto), enumerable=False)
+    g.define_own_property_value("DataView", dv_ctor_fn, enumerable=False)
 
     # Shared TypedArray prototype
     ta_proto = JSObject(prototype=obj_proto)
@@ -382,7 +550,7 @@ def install_typedarray_builtins(interp: Any) -> None:
         def _make_ctor(k: str, k_bpe: int, k_proto: JSObject) -> JSNativeFunction:
             def ctor(t: Any, a: List[Any], i: Any) -> JSTypedArray:
                 arg0 = a[0] if a else UNDEFINED
-                if isinstance(arg0, JSArrayBuffer):
+                if isinstance(arg0, (JSArrayBuffer, JSSharedArrayBuffer)):
                     byte_offset = int(math.trunc(to_number(a[1], i))) if len(a) > 1 and not is_undefined(a[1]) else 0
                     if byte_offset < 0 or byte_offset % k_bpe != 0 or byte_offset > arg0.byte_length:
                         raise make_js_error("RangeError", "Invalid byteOffset for TypedArray", i)
@@ -433,3 +601,82 @@ def install_typedarray_builtins(interp: Any) -> None:
 
         ctor_fn = _make_ctor(kind, bpe, proto)
         g.define_own_property_value(kind, ctor_fn, enumerable=False)
+
+    # Atomics
+    atomics_obj = JSObject(prototype=obj_proto)
+
+    def atomics_validate(ta: Any, index: Any, i: Any) -> int:
+        if not isinstance(ta, JSTypedArray):
+            raise make_js_error("TypeError", "Atomics operation requires a TypedArray", i)
+        if ta._kind not in ("Int8Array", "Uint8Array", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array"):
+            raise make_js_error("TypeError", "Atomics operation requires an integer TypedArray", i)
+        if not isinstance(ta._buffer, JSSharedArrayBuffer):
+            raise make_js_error("TypeError", "Atomics operation requires a SharedArrayBuffer view", i)
+        idx = int(math.trunc(to_number(index, i))) if not is_undefined(index) else 0
+        if idx < 0 or idx >= ta._length:
+            raise make_js_error("RangeError", "Atomics index is out of bounds", i)
+        return idx
+
+    def atomics_load(t: Any, a: List[Any], i: Any) -> Any:
+        ta = a[0] if a else UNDEFINED
+        idx = atomics_validate(ta, a[1] if len(a) > 1 else UNDEFINED, i)
+        return ta._read_elem(idx)
+
+    def atomics_store(t: Any, a: List[Any], i: Any) -> Any:
+        ta = a[0] if a else UNDEFINED
+        idx = atomics_validate(ta, a[1] if len(a) > 1 else UNDEFINED, i)
+        value = a[2] if len(a) > 2 else 0
+        ta._write_elem(idx, value, i)
+        return ta._read_elem(idx)
+
+    def atomics_compare_exchange(t: Any, a: List[Any], i: Any) -> Any:
+        ta = a[0] if a else UNDEFINED
+        idx = atomics_validate(ta, a[1] if len(a) > 1 else UNDEFINED, i)
+        expected = to_number(a[2], i) if len(a) > 2 else 0.0
+        replacement = a[3] if len(a) > 3 else 0
+        old = ta._read_elem(idx)
+        if old == expected:
+            ta._write_elem(idx, replacement, i)
+        return old
+
+    def atomics_exchange(t: Any, a: List[Any], i: Any) -> Any:
+        ta = a[0] if a else UNDEFINED
+        idx = atomics_validate(ta, a[1] if len(a) > 1 else UNDEFINED, i)
+        old = ta._read_elem(idx)
+        ta._write_elem(idx, a[2] if len(a) > 2 else 0, i)
+        return old
+
+    def atomics_arithmetic(op: str) -> Any:
+        def fn(t: Any, a: List[Any], i: Any) -> Any:
+            ta = a[0] if a else UNDEFINED
+            idx = atomics_validate(ta, a[1] if len(a) > 1 else UNDEFINED, i)
+            operand = to_number(a[2], i) if len(a) > 2 else 0.0
+            old = ta._read_elem(idx)
+            if op == "add":
+                new = old + operand
+            elif op == "sub":
+                new = old - operand
+            elif op == "and":
+                new = int(old) & int(operand)
+            elif op == "or":
+                new = int(old) | int(operand)
+            else:
+                new = int(old) ^ int(operand)
+            ta._write_elem(idx, new, i)
+            return old
+        return fn
+
+    atomics_obj.define_own_property_value("add", JSNativeFunction("add", atomics_arithmetic("add"), 3, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("and", JSNativeFunction("and", atomics_arithmetic("and"), 3, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("sub", JSNativeFunction("sub", atomics_arithmetic("sub"), 3, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("or", JSNativeFunction("or", atomics_arithmetic("or"), 3, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("xor", JSNativeFunction("xor", atomics_arithmetic("xor"), 3, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("load", JSNativeFunction("load", atomics_load, 2, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("store", JSNativeFunction("store", atomics_store, 3, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("exchange", JSNativeFunction("exchange", atomics_exchange, 3, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("compareExchange", JSNativeFunction("compareExchange", atomics_compare_exchange, 4, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("isLockFree", JSNativeFunction("isLockFree", lambda t, a, i: (to_int32(a[0], i) if a else 0) in (1, 2, 4), 1, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("wait", JSNativeFunction("wait", lambda t, a, i: "not-equal" if not a or not isinstance(a[0], JSTypedArray) or a[0]._read_elem(int(to_number(a[1], i))) != to_number(a[2], i) else "timed-out", 4, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value("notify", JSNativeFunction("notify", lambda t, a, i: 0.0, 3, fn_proto), enumerable=False)
+    atomics_obj.define_own_property_value(SYM_TO_STRING_TAG, "Atomics", writable=False, enumerable=False, configurable=True)
+    g.define_own_property_value("Atomics", atomics_obj, enumerable=False)

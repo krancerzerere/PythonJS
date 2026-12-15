@@ -18,13 +18,14 @@ PythonJS 0.4.0 implements a substantial subset of modern ECMAScript (ES2015–ES
 
 ## Verification Infrastructure (v0.4.0)
 
-- **Test262 Harness (`tests/test_test262_harness.py`)**: Parses standard Test262 YAML frontmatter (`description`, `flags`, `features`, `negative.phase`, `negative.type`), injects `Test262Error`, `assert.sameValue`, `assert.notSameValue`, `assert.throws`, and `$DONE`, and tracks `PASS`, `FAIL`, and `UNSUPPORTED` outcomes separately (unsupported tests are never counted as passing). Currently 14 curated Test262-format cases pass (including `with-statement`, `eval`, and `TypedArray`) and 1 `Intl` case is explicitly marked `UNSUPPORTED`.
+- **Test262 Harness (`tests/test_test262_harness.py`)**: Parses standard Test262 YAML frontmatter (`description`, `flags`, `features`, `negative.phase`, `negative.type`), injects `Test262Error`, `assert.sameValue`, `assert.notSameValue`, `assert.throws`, and `$DONE`, and tracks `PASS`, `FAIL`, and `UNSUPPORTED` outcomes separately (unsupported tests are never counted as passing). Currently 15 curated Test262-format cases pass, including `with-statement`, `eval`, `TypedArray`, and `Intl.NumberFormat`.
 - **Differential Testing (`tests/test_differential_node.py`, `tests/test_phase4_features.py`)**: 20 automated differential tests comparing returned output, error types, execution ordering, coercion, descriptors, `RegExp`, Unicode, UTF-16 strings, `Promise` scheduling, `TypedArray`, `eval`/`Function`, and ES module semantics against Node.js (optional test oracle).
 - **Reliability & Benchmarks (`tests/test_reliability.py`, `benchmarks/bench_suite.py`)**: Covers malformed inputs, invalid regexes, deep nesting, repeated module imports, GC object reclamation, and throughput benchmarks across lexing, parsing, loops, calls, property access, arrays, recursion, and module loading.
 
 ## Unsupported Features & Known Limitations
 
-- **`Intl` & `SharedArrayBuffer` / `DataView` / `Atomics`**: Not yet implemented.
+- **`Intl`**: Basic `NumberFormat`, `Collator`, and `DateTimeFormat` formatting is implemented; locale data and the full Intl API surface remain limited.
+- **`SharedArrayBuffer` / `DataView` / `Atomics`**: Basic shared buffers, typed-array-backed views, DataView numeric methods, and common atomic operations are implemented. Full worker/memory-model synchronization and BigInt atomic typed arrays are not implemented.
 - **Strict mode (`"use strict"`)**: Enforced for ES modules, `"use strict"` directives, `const`/TDZ, `with` rejection, and `delete` of non-configurable properties in strict/module mode; sloppy-mode global assignment on undeclared identifiers is permitted in non-module scripts, and `arguments.callee` is omitted.
 - **RegExp engine**: Backed by the `regex` Python package with JS named-group and `\u{...}` translation. Each match operation has a short timeout to limit pathological backtracking; patterns over 10,000 characters are rejected. Subtle ECMAScript-specific regex edge cases (e.g., Unicode property escapes `\p{...}`, variable-length lookbehind differences, or `Symbol.match`/`Symbol.replace` custom overrides) follow the backend's rules.
 - **Call stack depth**: JS recursion depth is capped at 120 frames (throwing a catchable `RangeError`) to prevent Python host stack overflow.
