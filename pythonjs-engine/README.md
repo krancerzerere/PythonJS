@@ -1,6 +1,6 @@
 # PythonJS — JavaScript Engine in Python (v0.4.0)
 
-PythonJS is an independently implemented JavaScript (ECMAScript) interpreter and runtime written entirely in Python 3.10+ with zero runtime dependencies and without relying on Node.js, V8, or any external JavaScript engine.
+PythonJS is an independently implemented JavaScript (ECMAScript) interpreter and runtime written in Python 3.10+ without relying on Node.js, V8, or any external JavaScript engine. Its runtime dependency is used to enforce time limits on regular-expression matching.
 
 ## Features
 
@@ -11,39 +11,47 @@ PythonJS is an independently implemented JavaScript (ECMAScript) interpreter and
 
 ## Installation & Usage
 
-No third-party Python packages are required. Run directly from the repository root:
+Create a virtual environment and install the project and its Python dependency in editable mode:
 
 ```bash
-# Run a JavaScript file
-./pythonjs run examples/hello.js
-
-# Lex, parse, and statically check a file
-./pythonjs check examples/hello.js
-
-# Start the interactive REPL
-./pythonjs repl
-
-# Print version
-./pythonjs version
+python3 -m venv .venv
+.venv/bin/python -m pip install setuptools wheel
+.venv/bin/python -m pip install -e . --no-build-isolation
 ```
 
-Or install in editable mode (Python 3.10+):
+Use the installed command to run, check, or explore JavaScript:
 
 ```bash
-pip install -e . --no-build-isolation
-pythonjs run examples/hello.js
+.venv/bin/pythonjs run examples/hello.js
+
+# Lex, parse, and statically check a file
+.venv/bin/pythonjs check examples/hello.js
+
+# Start the interactive REPL
+.venv/bin/pythonjs repl
+
+# Print version
+.venv/bin/pythonjs version
+```
+
+If the `regex` dependency is already installed in your active Python environment, you can invoke the repository wrapper without installing PythonJS itself:
+
+```bash
+python3 pythonjs run examples/hello.js
 ```
 
 ## Running Tests & Benchmarks
 
 ```bash
-# Full test suite (82 tests: unit, integration, Test262 harness, reliability, and Node.js differential tests)
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+# Full test suite (unit, integration, Test262 harness, reliability, and Node.js differential tests)
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
 # Performance benchmark suite
-python3 benchmarks/bench_suite.py
+.venv/bin/python benchmarks/bench_suite.py
 ```
 
 Note: `tests/test_differential_node.py` and `tests/test_phase4_features.py` use `node` as an optional reference oracle if available on `PATH` and skip automatically if Node.js is not installed. Node.js is never a runtime dependency.
+
+Each `Interpreter` execution is limited to 1,000,000 interpreter steps or 5 seconds by default. These limits can be adjusted with `max_execution_steps` and `max_execution_seconds` when creating an `Interpreter`. Regular-expression operations time out after 0.25 seconds, and patterns longer than 10,000 characters are rejected. These safeguards limit common CPU exhaustion cases but do not impose a memory limit or provide operating-system isolation; use a separate restricted process to run hostile JavaScript.
 
 See `docs/architecture.md` for internal design and `docs/compatibility.md` for supported features, test coverage, and known limitations.

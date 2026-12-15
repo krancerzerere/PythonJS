@@ -132,7 +132,7 @@ def install_string_builtins(interp: Any) -> None:
         sep = a[0]
         limit = int(to_number(a[1], i)) if len(a) > 1 and not is_undefined(a[1]) else None
         if hasattr(sep, "_pattern"):
-            parts = sep._compiled.split(s)
+            parts = sep._run("split", s, interpreter=i)
         else:
             sep_s = to_string(sep, i)
             parts = list(s) if sep_s == "" else s.split(sep_s)
@@ -156,7 +156,7 @@ def install_string_builtins(interp: Any) -> None:
                             gobj.define_own_property_value(gk, gv if gv is not None else UNDEFINED)
                         args.append(gobj)
                     return to_string(rep.call(UNDEFINED, args, i), i)
-                return search._compiled.sub(cb, s, count=count)
+                return search._run("sub", cb, s, count=count, interpreter=i)
             rep_str = to_string(rep, i)
             def _js_rep(m: re.Match[str]) -> str:
                 out_parts: List[str] = []
@@ -201,7 +201,7 @@ def install_string_builtins(interp: Any) -> None:
                     out_parts.append(rep_str[idx])
                     idx += 1
                 return "".join(out_parts)
-            return search._compiled.sub(_js_rep, s, count=count)
+            return search._run("sub", _js_rep, s, count=count, interpreter=i)
         search_s = to_string(search, i)
         if is_callable(rep):
             if replace_all:
@@ -268,7 +268,7 @@ def install_string_builtins(interp: Any) -> None:
         arg = a[0] if a else UNDEFINED
         if hasattr(arg, "_pattern"):
             if "g" in arg._flags:
-                matches = [m.group(0) for m in arg._compiled.finditer(s)]
+                matches = [m.group(0) for m in arg.iter_matches(s, i)]
                 return JSArray(matches, prototype=i.array_prototype) if matches else NULL
             return arg.exec_str(s, i)
         m = re.search(re.escape(to_string(arg, i)), s)
@@ -291,7 +291,7 @@ def install_string_builtins(interp: Any) -> None:
             pat = "" if is_undefined(arg) else re.escape(to_string(arg, i))
             re_obj = JSRegExp(pat, "g", prototype=i.regexp_prototype)
         results: List[Any] = []
-        for m in re_obj._compiled.finditer(s):
+        for m in re_obj.iter_matches(s, i):
             groups = [m.group(0)] + [g if g is not None else UNDEFINED for g in m.groups()]
             arr = JSArray(groups, prototype=i.array_prototype)
             arr.define_own_property_value("index", float(py_idx_to_utf16_idx(s, m.start())))
@@ -310,7 +310,7 @@ def install_string_builtins(interp: Any) -> None:
         s = _s(t, i)
         arg = a[0] if a else UNDEFINED
         if hasattr(arg, "_pattern"):
-            m = arg._compiled.search(s)
+            m = arg._run("search", s, interpreter=i)
             return float(py_idx_to_utf16_idx(s, m.start())) if m else -1.0
         idx_f = s.find(to_string(arg, i)); return float(py_idx_to_utf16_idx(s, idx_f)) if idx_f != -1 else -1.0
 

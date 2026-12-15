@@ -27,7 +27,7 @@ The project is intended for learning, experimentation, and running supported Jav
 ## Highlights
 
 - **Written in Python:** the lexer, parser, analyzer, interpreter, and JavaScript built-ins are implemented in Python.
-- **No runtime dependencies:** PythonJS itself does not need third-party Python packages or a separate JavaScript engine.
+- **Small runtime footprint:** the engine uses one Python package for regular-expression matching and does not need a separate JavaScript engine.
 - **A real execution pipeline:** source code is tokenized, parsed into an abstract syntax tree, checked, and then executed.
 - **Modern language features:** supports features including classes, modules, generators, promises, and `async`/`await`.
 - **Useful built-ins:** includes JavaScript-style objects, arrays, strings, numbers, collections, promises, regular expressions, and typed arrays.
@@ -66,7 +66,7 @@ Create a virtual environment. This keeps the project's Python tools separate fro
 python3 -m venv .venv
 ```
 
-Install the package in editable mode. The project has no runtime dependencies; `setuptools` and `wheel` below are packaging tools used to install the local project:
+Install the package in editable mode. `setuptools` and `wheel` are packaging tools; pip will also install the engine's regular-expression dependency:
 
 ```bash
 .venv/bin/python -m pip install setuptools wheel
@@ -184,8 +184,9 @@ PythonJS targets a substantial subset of modern ECMAScript, with behavior checke
 Some current limitations include:
 
 - `Intl`, `SharedArrayBuffer`, `DataView`, and `Atomics` are not implemented.
-- Regular expressions use Python's `re` engine internally, so some JavaScript-specific regular-expression behavior differs.
+- The regular-expression backend has a per-operation time limit; some JavaScript-specific regular-expression behavior differs.
 - The JavaScript call stack is capped to prevent the Python host stack from overflowing.
+- Execution has step and time budgets, but there is no memory quota or operating-system sandbox. Do not use PythonJS as the only isolation boundary for hostile code.
 
 The [compatibility guide](pythonjs-engine/docs/compatibility.md) has the current detailed feature list and limitations. The [architecture guide](pythonjs-engine/docs/architecture.md) describes the internals.
 

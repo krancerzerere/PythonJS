@@ -1,6 +1,6 @@
 # ECMAScript Compatibility & Known Limitations (v0.4.0)
 
-PythonJS 0.4.0 implements a substantial subset of modern ECMAScript (ES2015–ES2022+), verified by 82 tests across unit, integration, regression, reliability, Test262-format conformance, and Node.js differential reference suites. It does **not** claim 100% Test262 or full ECMAScript conformance.
+PythonJS 0.4.0 implements a substantial subset of modern ECMAScript (ES2015–ES2022+), verified by unit, integration, regression, reliability, Test262-format conformance, and optional Node.js differential reference suites. It does **not** claim 100% Test262 or full ECMAScript conformance.
 
 ## Supported Features (Phases 1–4)
 
@@ -26,5 +26,5 @@ PythonJS 0.4.0 implements a substantial subset of modern ECMAScript (ES2015–ES
 
 - **`Intl` & `SharedArrayBuffer` / `DataView` / `Atomics`**: Not yet implemented.
 - **Strict mode (`"use strict"`)**: Enforced for ES modules, `"use strict"` directives, `const`/TDZ, `with` rejection, and `delete` of non-configurable properties in strict/module mode; sloppy-mode global assignment on undeclared identifiers is permitted in non-module scripts, and `arguments.callee` is omitted.
-- **RegExp engine**: Backed by Python's `re` module with JS named-group and `\u{...}` translation; subtle ECMAScript-specific regex edge cases (e.g., Unicode property escapes `\p{...}`, variable-length lookbehind differences, or `Symbol.match`/`Symbol.replace` custom overrides) follow Python `re` rules.
+- **RegExp engine**: Backed by the `regex` Python package with JS named-group and `\u{...}` translation. Each match operation has a short timeout to limit pathological backtracking; patterns over 10,000 characters are rejected. Subtle ECMAScript-specific regex edge cases (e.g., Unicode property escapes `\p{...}`, variable-length lookbehind differences, or `Symbol.match`/`Symbol.replace` custom overrides) follow the backend's rules.
 - **Call stack depth**: JS recursion depth is capped at 120 frames (throwing a catchable `RangeError`) to prevent Python host stack overflow.

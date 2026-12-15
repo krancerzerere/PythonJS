@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, List, Optional
+
+import regex as regex_engine
 
 from ..conversions import to_number, to_string
 from ..errors import make_js_error
@@ -11,9 +14,12 @@ from ..functions import JSNativeFunction
 from ..objects import JSArray, JSObject
 from ..values import NULL, UNDEFINED, is_undefined, py_idx_to_utf16_idx, utf16_idx_to_py_idx
 
+REGEX_MATCH_TIMEOUT_SECONDS = 0.25
+MAX_REGEX_PATTERN_LENGTH = 10_000
+
 
 def _js_pattern_to_py(pattern: str) -> str:
-    """Translate JS-specific regex syntax (named groups `(?<name>...)`, `\k<name>`) to Python `re`."""
+    r"""Translate JS-specific regex syntax (named groups `(?<name>...)`, `\k<name>`) to Python regex."""
     out: List[str] = []
     i = 0
     n = len(pattern)
@@ -61,18 +67,20 @@ class JSRegExp(JSObject):
 
     def __init__(self, pattern: str, flags: str = "", prototype: Optional[JSObject] = None) -> None:
         super().__init__(prototype=prototype)
+        if len(pattern) > MAX_REGEX_PATTERN_LENGTH:
+            raise make_js_error("RangeError", "Regular expression pattern is too long")
         self._pattern = pattern
         self._flags = "".join(sorted(set(flags)))
         py_flags = 0
         if "i" in self._flags:
-            py_flags |= re.IGNORECASE
+            py_flags |= regex_engine.IGNORECASE
         if "m" in self._flags:
-            py_flags |= re.MULTILINE
+            py_flags |= regex_engine.MULTILINE
         if "s" in self._flags:
-            py_flags |= re.DOTALL
+            py_flags |= regex_engine.DOTALL
         try:
-            self._compiled = re.compile(_js_pattern_to_py(pattern), py_flags)
-        except re.error as exc:
+            self._compiled = regex_engine.compile(_js_pattern_to_py(pattern), py_flags)
+        except regex_engine.error as exc:
             raise make_js_error("SyntaxError", f"Invalid regular expression /{pattern}/{flags}: {exc}")
 
         self.define_own_property_value("source", pattern or "(?:)", writable=False, enumerable=False, configurable=True)
@@ -84,6 +92,23 @@ class JSRegExp(JSObject):
         self.define_own_property_value("sticky", "y" in self._flags, writable=False, enumerable=False, configurable=True)
         self.define_own_property_value("unicode", "u" in self._flags, writable=False, enumerable=False, configurable=True)
         self.define_own_property_value("lastIndex", 0.0, writable=True, enumerable=False, configurable=False)
+
+    def _run(self, operation: str, *args: Any, interpreter: Any = None, **kwargs: Any) -> Any:
+        try:
+            method = getattr(self._compiled, operation)
+            return method(*args, timeout=REGEX_MATCH_TIMEOUT_SECONDS, **kwargs)
+        except TimeoutError as exc:
+            raise make_js_error("RangeError", "Regular expression matching timed out", interpreter) from exc
+
+    def iter_matches(self, s: str, interpreter: Any) -> Any:
+        deadline = time.monotonic() + REGEX_MATCH_TIMEOUT_SECONDS
+        try:
+            for match in self._compiled.finditer(s, timeout=REGEX_MATCH_TIMEOUT_SECONDS):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                yield match
+        except TimeoutError as exc:
+            raise make_js_error("RangeError", "Regular expression matching timed out", interpreter) from exc
 
     def exec_str(self, s: str, interp: Any) -> Any:
         is_global = "g" in self._flags or "y" in self._flags
@@ -97,9 +122,9 @@ class JSRegExp(JSObject):
             return NULL
 
         if "y" in self._flags:
-            m = self._compiled.match(s, py_last)
+            m = self._run("match", s, py_last, interpreter=interp)
         else:
-            m = self._compiled.search(s, py_last)
+            m = self._run("search", s, py_last, interpreter=interp)
 
         if m is None:
             if is_global:

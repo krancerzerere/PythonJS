@@ -43,6 +43,10 @@ class _ControlSignal(Exception):
     pass
 
 
+class ExecutionLimitExceeded(RuntimeError):
+    """Raised outside JavaScript semantics when an execution budget is exhausted."""
+
+
 class ReturnSignal(_ControlSignal):
     def __init__(self, value: Any) -> None:
         self.value = value

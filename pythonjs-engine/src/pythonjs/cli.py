@@ -13,7 +13,7 @@ from .lexer import LexerError
 from .parser import ParseError
 from .runtime import Interpreter
 from .runtime.builtins import format_js_value
-from .runtime.errors import JSErrorException
+from .runtime.errors import ExecutionLimitExceeded, JSErrorException
 from .runtime.values import UNDEFINED
 
 
@@ -22,12 +22,16 @@ def cmd_run(filepath: str) -> int:
     if not path.is_file():
         print(f"Error: File not found: {filepath}", file=sys.stderr)
         return 1
-    source = path.read_text(encoding="utf-8")
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        print(f"Error reading file {filepath}: {exc}", file=sys.stderr)
+        return 1
     interp = Interpreter()
     try:
         interp.execute(source, filename=str(path.resolve()))
         return 0
-    except (LexerError, ParseError, SemanticError, JSErrorException) as exc:
+    except (LexerError, ParseError, SemanticError, JSErrorException, ExecutionLimitExceeded) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -37,7 +41,11 @@ def cmd_check(filepath: str) -> int:
     if not path.is_file():
         print(f"Error: File not found: {filepath}", file=sys.stderr)
         return 1
-    source = path.read_text(encoding="utf-8")
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        print(f"Error reading file {filepath}: {exc}", file=sys.stderr)
+        return 1
     interp = Interpreter()
     try:
         sem = interp.check(source, filename=str(path))

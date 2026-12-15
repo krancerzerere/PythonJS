@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 import sys
-from typing import Any, Dict, Generator, List, Optional, TextIO, Tuple, Union
+import time
+from contextlib import contextmanager
+from typing import Any, Dict, Generator, Iterator, List, Optional, TextIO, Tuple, Union
 
 from ..analyzer import SemanticAnalyzer, SemanticResult
 from ..lexer import Lexer
@@ -27,7 +29,14 @@ from .conversions import (
     to_uint32,
 )
 from .environment import LexicalEnvironment
-from .errors import BreakSignal, ContinueSignal, JSErrorException, ReturnSignal, make_js_error
+from .errors import (
+    BreakSignal,
+    ContinueSignal,
+    ExecutionLimitExceeded,
+    JSErrorException,
+    ReturnSignal,
+    make_js_error,
+)
 from .event_loop import EventLoop
 from .functions import JSFunction, JSAsyncGenerator, JSGenerator, JSNativeFunction
 from .gc import GCManager
@@ -69,10 +78,21 @@ class Interpreter:
         self,
         stdout: Optional[TextIO] = None,
         stderr: Optional[TextIO] = None,
+        max_execution_steps: int = 1_000_000,
+        max_execution_seconds: float = 5.0,
     ) -> None:
+        if max_execution_steps <= 0:
+            raise ValueError("max_execution_steps must be positive")
+        if not math.isfinite(max_execution_seconds) or max_execution_seconds <= 0:
+            raise ValueError("max_execution_seconds must be finite and positive")
         self.stdout = stdout or sys.stdout
         self.stderr = stderr or sys.stderr
-        self.event_loop = EventLoop()
+        self.max_execution_steps = max_execution_steps
+        self.max_execution_seconds = max_execution_seconds
+        self._execution_steps = 0
+        self._execution_deadline: Optional[float] = None
+        self._execution_depth = 0
+        self.event_loop = EventLoop(execution_scope=self._execution_budget_scope)
         self.gc = GCManager()
         self.module_loader = ModuleLoader(self)
         self.call_stack: List[str] = []
@@ -150,6 +170,31 @@ class Interpreter:
 
     # --- Public Pipeline ---
 
+    @contextmanager
+    def _execution_budget_scope(self) -> Iterator[None]:
+        outermost_execution = self._execution_depth == 0
+        if outermost_execution:
+            self._execution_steps = 0
+            self._execution_deadline = time.monotonic() + self.max_execution_seconds
+        self._execution_depth += 1
+        try:
+            yield
+        finally:
+            self._execution_depth -= 1
+            if outermost_execution:
+                self._execution_deadline = None
+                self._execution_steps = 0
+
+    def _tick_execution_budget(self) -> None:
+        if self._execution_deadline is None:
+            return
+        self._execution_steps += 1
+        if self._execution_steps > self.max_execution_steps:
+            raise ExecutionLimitExceeded("JavaScript execution exceeded its step limit")
+        if self._execution_steps == 1 or self._execution_steps % 64 == 0:
+            if time.monotonic() >= self._execution_deadline:
+                raise ExecutionLimitExceeded("JavaScript execution exceeded its time limit")
+
     def check(self, source: str, filename: str = "<input>", source_type: str = "module") -> SemanticResult:
         """Lex, parse, and statically analyze JavaScript source without executing."""
         tokens = Lexer(source, filename=filename).tokenize()
@@ -197,23 +242,24 @@ class Interpreter:
         prev_file = self.current_file
         self.current_file = filename
         try:
-            sem = self.check(source, filename=filename, source_type=source_type)
-            target_env = env or self.global_env
-            exports: Dict[str, Any] = {}
-            mod_rec = None
-            if source_type == "module" and filename not in ("<input>", "<repl>"):
-                from pathlib import Path
-                from .modules import ModuleRecord
-                resolved = str(Path(filename).resolve())
-                mod_rec = ModuleRecord(path=resolved, env=target_env)
-                exports = mod_rec.exports_cache
-                self.module_loader.cache[resolved] = mod_rec
-            result = self.execute_module_program(sem.program, target_env, exports, module_path=filename, module_record=mod_rec, strict=(source_type == 'module'))
-            if mod_rec is not None:
-                mod_rec.evaluated = True
-            if drain_event_loop:
-                self.event_loop.run_until_empty()
-            return result
+            with self._execution_budget_scope():
+                sem = self.check(source, filename=filename, source_type=source_type)
+                target_env = env or self.global_env
+                exports: Dict[str, Any] = {}
+                mod_rec = None
+                if source_type == "module" and filename not in ("<input>", "<repl>"):
+                    from pathlib import Path
+                    from .modules import ModuleRecord
+                    resolved = str(Path(filename).resolve())
+                    mod_rec = ModuleRecord(path=resolved, env=target_env)
+                    exports = mod_rec.exports_cache
+                    self.module_loader.cache[resolved] = mod_rec
+                result = self.execute_module_program(sem.program, target_env, exports, module_path=filename, module_record=mod_rec, strict=(source_type == 'module'))
+                if mod_rec is not None:
+                    mod_rec.evaluated = True
+                if drain_event_loop:
+                    self.event_loop.run_until_empty(max_wait_s=self.max_execution_seconds)
+                return result
         finally:
             self.current_file = prev_file
 
@@ -1026,6 +1072,7 @@ class Interpreter:
     # --- Statement Execution (Sync) ---
 
     def _exec_stmt(self, stmt: ast.Statement, env: LexicalEnvironment) -> Any:
+        self._tick_execution_budget()
         if isinstance(stmt, (ast.EmptyStatement, ast.DebuggerStatement, ast.FunctionDeclaration)):
             return UNDEFINED
 
@@ -1273,6 +1320,7 @@ class Interpreter:
         return to_property_key(self._eval_expr(key, env), self)
 
     def _eval_expr(self, expr: ast.Expression, env: LexicalEnvironment) -> Any:
+        self._tick_execution_budget()
         if isinstance(expr, ast.Literal):
             if expr.kind == "number":
                 return float(expr.value)
@@ -1850,6 +1898,7 @@ class Interpreter:
     # --- Generator & Async Statement/Expression Evaluators ---
 
     def _exec_stmt_gen(self, stmt: ast.Statement, env: LexicalEnvironment) -> Generator[Any, Any, Any]:
+        self._tick_execution_budget()
         if isinstance(stmt, (ast.EmptyStatement, ast.DebuggerStatement, ast.FunctionDeclaration)):
             return UNDEFINED
         if isinstance(stmt, ast.BlockStatement):
@@ -2026,6 +2075,7 @@ class Interpreter:
         return self._exec_stmt(stmt, env)
 
     def _eval_expr_gen(self, expr: ast.Expression, env: LexicalEnvironment) -> Generator[Any, Any, Any]:
+        self._tick_execution_budget()
         if isinstance(expr, ast.AwaitExpression):
             val = yield from self._eval_expr_gen(expr.argument, env)
             res = yield _AwaitMarker(val)

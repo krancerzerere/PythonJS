@@ -2,8 +2,11 @@
 
 import contextlib
 import io
+import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -13,6 +16,8 @@ from pythonjs.lexer import Lexer, LexerError
 from pythonjs.parser import ParseError, Parser
 from pythonjs.runtime.errors import JSErrorException
 from pythonjs.runtime.interpreter import Interpreter
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestReliabilityAndSafety(unittest.TestCase):
@@ -83,6 +88,133 @@ class TestReliabilityAndSafety(unittest.TestCase):
         stats = interp.gc.stats()
         self.assertGreater(stats.tracked_objects, 2000)
         self.assertLess(stats.live_objects, 500)
+
+    def test_execution_budget_stops_sync_generator_and_async_loops(self) -> None:
+        sources = [
+            "while (true) {}",
+            "for (;;) {}",
+            "do {} while (true);",
+            "function* loop() { while (true) {} } loop().next();",
+            "async function loop() { while (true) {} } loop();",
+            "try { while (true) {} } catch (e) { console.log('caught'); }",
+        ]
+        code = f"""
+import sys
+sys.path.insert(0, {str(ROOT / 'src')!r})
+from pythonjs.runtime.errors import ExecutionLimitExceeded
+from pythonjs.runtime.interpreter import Interpreter
+for source in {sources!r}:
+    try:
+        Interpreter(max_execution_steps=100).execute(source)
+    except ExecutionLimitExceeded:
+        print("stopped")
+    else:
+        raise AssertionError("execution budget was not enforced")
+try:
+    Interpreter(max_execution_steps=1000000000, max_execution_seconds=0.01).execute(
+        "while (true) {{}}"
+    )
+except ExecutionLimitExceeded:
+    print("time-limited")
+else:
+    raise AssertionError("execution deadline was not enforced")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(), ["stopped"] * len(sources) + ["time-limited"])
+
+    def test_execution_time_budget_returns_with_long_timer_pending(self) -> None:
+        code = f"""
+import sys
+sys.path.insert(0, {str(ROOT / 'src')!r})
+from pythonjs.runtime.interpreter import Interpreter
+Interpreter(max_execution_seconds=0.05).execute(
+    "setTimeout(() => console.log('too late'), 10000);"
+)
+print("returned")
+"""
+        started = time.monotonic()
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "returned")
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_deferred_timer_execution_still_has_budget(self) -> None:
+        code = f"""
+import sys
+sys.path.insert(0, {str(ROOT / 'src')!r})
+from pythonjs.runtime.errors import ExecutionLimitExceeded
+from pythonjs.runtime.interpreter import Interpreter
+interpreter = Interpreter(max_execution_steps=100)
+interpreter.execute(
+    "setTimeout(() => {{ while (true) {{}} }}, 0);",
+    drain_event_loop=False,
+)
+try:
+    interpreter.event_loop.run_until_empty(max_wait_s=0.1)
+except ExecutionLimitExceeded:
+    print("stopped")
+else:
+    raise AssertionError("deferred timer bypassed the execution budget")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "stopped")
+
+    def test_regexp_backtracking_is_interrupted(self) -> None:
+        text = "('a'.repeat(1000) + '!')"
+        pattern = "new RegExp('(a+)+$')"
+        sources = [
+            f"{pattern}.test('a'.repeat(1000) + '!');",
+            f"{text}.match({pattern});",
+            f"{text}.match(new RegExp('(a+)+$', 'g'));",
+            f"{text}.matchAll(new RegExp('(a+)+$', 'g'));",
+            f"{text}.search({pattern});",
+            f"{text}.split({pattern});",
+            f"{text}.replace({pattern}, 'x');",
+            f"{text}.replaceAll({pattern}, 'x');",
+        ]
+        code = f"""
+import sys
+sys.path.insert(0, {str(ROOT / 'src')!r})
+from pythonjs.runtime.errors import JSErrorException
+from pythonjs.runtime.interpreter import Interpreter
+for source in {sources!r}:
+    try:
+        Interpreter().execute(source)
+    except JSErrorException as exc:
+        assert "timed out" in str(exc)
+        print("timed out")
+    else:
+        raise AssertionError("catastrophic match was not interrupted")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(), ["timed out"] * len(sources))
 
 
 if __name__ == "__main__":
