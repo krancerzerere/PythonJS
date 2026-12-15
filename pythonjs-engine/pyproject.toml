@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pythonjs-engine"
+version = "0.4.0"
+description = "An independent JavaScript interpreter and runtime implemented in Python."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = []
+
+[project.scripts]
+pythonjs = "pythonjs.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,49 @@
+# PythonJS — JavaScript Engine in Python (v0.4.0)
+
+PythonJS is an independently implemented JavaScript (ECMAScript) interpreter and runtime written entirely in Python 3.10+ with zero runtime dependencies and without relying on Node.js, V8, or any external JavaScript engine.
+
+## Features
+
+- **Full Execution Pipeline**: `Source → Lexer → Parser → AST → Semantic Analyzer → Runtime → Execution`
+- **Modern JavaScript Syntax**: `var`/`let`/`const` (with hoisting & Temporal Dead Zone), template literals, destructuring, spread/rest, arrow functions, default parameters, classes (`extends`, `super`, `static`, getters/setters, public & `#private` class fields/methods), generators (`function*`, `yield`, `yield*`), `async`/`await` (including top-level `await` in modules), `async function*` (with async `yield*` delegation) & `for await...of`, ES modules (`import`/`export`, circular imports, live bindings, dynamic `import()`), `with` (sloppy mode, respecting `Symbol.unscopables`), `eval()` & `new Function()`, `BigInt`, `Symbol`, `Proxy`, `Reflect`, and `RegExp`.
+- **ECMAScript Runtime Semantics**: IEEE 754 `Number` (`NaN`, `Infinity`, `-0`), UTF-16 string code-unit semantics, `undefined` vs `null`, `ToPrimitive` / `ToNumber` / `ToString` / `ToBoolean`, strict (`===`) vs abstract (`==`) equality, property descriptors, prototype chains, closures, `this` binding, `new (fn.bind(...))`, event loop with microtask queue and timers, and `weakref`-backed garbage collection.
+- **Standard Library**: `Object`, `Array`, `String`, `Number`, `Boolean`, `Math`, `JSON`, `Date`, `RegExp`, `Map`, `Set`, `WeakMap`, `WeakSet`, `ArrayBuffer`, `TypedArray` (`Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `Float32Array`, `Float64Array`), `Promise`, `Error` hierarchy, `Symbol`, `BigInt`, `Proxy`, `Reflect`, `eval`, `Function`, `console`, `setTimeout`, `queueMicrotask`.
+
+## Installation & Usage
+
+No third-party Python packages are required. Run directly from the repository root:
+
+```bash
+# Run a JavaScript file
+./pythonjs run examples/hello.js
+
+# Lex, parse, and statically check a file
+./pythonjs check examples/hello.js
+
+# Start the interactive REPL
+./pythonjs repl
+
+# Print version
+./pythonjs version
+```
+
+Or install in editable mode (Python 3.10+):
+
+```bash
+pip install -e . --no-build-isolation
+pythonjs run examples/hello.js
+```
+
+## Running Tests & Benchmarks
+
+```bash
+# Full test suite (82 tests: unit, integration, Test262 harness, reliability, and Node.js differential tests)
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+# Performance benchmark suite
+python3 benchmarks/bench_suite.py
+```
+
+Note: `tests/test_differential_node.py` and `tests/test_phase4_features.py` use `node` as an optional reference oracle if available on `PATH` and skip automatically if Node.js is not installed. Node.js is never a runtime dependency.
+
+See `docs/architecture.md` for internal design and `docs/compatibility.md` for supported features, test coverage, and known limitations.
